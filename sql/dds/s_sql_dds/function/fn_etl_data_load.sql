@@ -1,9 +1,14 @@
-CREATE OR REPLACE FUNCTION s_sql_dds.load_clean_orders()
+CREATE OR REPLACE FUNCTION s_sql_dds.load_clean_orders(start_dt DATE, end_dt DATE)
 RETURNS VOID AS $$
 DECLARE
     c_proc_name TEXT := 'load_clean_orders';
 BEGIN
-    TRUNCATE s_sql_dds.t_sql_source_structured;
+    RAISE NOTICE 'Начало очистки и загрузки данных за период % - %', start_dt, end_dt;
+
+    -- Удаляем старые данные за указанный период (если нужно перезагружать)
+    -- Если нужно только добавлять — закомментируйте эту строку
+    DELETE FROM s_sql_dds.t_sql_source_structured
+    WHERE order_date BETWEEN start_dt AND end_dt;
 
     INSERT INTO s_sql_dds.t_sql_source_structured (
         order_id,
@@ -19,7 +24,7 @@ BEGIN
     )
     WITH cleaned AS (
         SELECT DISTINCT ON (SUBSTRING(order_id FROM 4)::BIGINT)
-    		SUBSTRING(order_id FROM 4)::BIGINT AS order_id,
+            SUBSTRING(order_id FROM 4)::BIGINT AS order_id,
             customer_id,
             order_date::DATE AS order_date,
             LEFT(product_category, 50) AS product_category,
@@ -43,15 +48,15 @@ BEGIN
             AND product_category IS NOT NULL
 
             -- Валидация и преобразуемость order_date
-			AND order_date ~ '^\d{4}-\d{2}-\d{2}$'
-			AND SUBSTRING(order_date, 1, 4)::INT BETWEEN 2020 AND 2025
-			AND SUBSTRING(order_date, 6, 2)::INT BETWEEN 1 AND 12
-			AND SUBSTRING(order_date, 9, 2)::INT BETWEEN 1 AND 31
+            AND order_date ~ '^\d{4}-\d{2}-\d{2}$'
+            AND SUBSTRING(order_date, 1, 4)::INT BETWEEN 2020 AND 2025
+            AND SUBSTRING(order_date, 6, 2)::INT BETWEEN 1 AND 12
+            AND SUBSTRING(order_date, 9, 2)::INT BETWEEN 1 AND 31
 
             -- Валидация quantity
             AND quantity ~ '^\d+(\.\d*)?$'
-			AND quantity::NUMERIC > 0
-			AND quantity::NUMERIC = TRUNC(quantity::NUMERIC)
+            AND quantity::NUMERIC > 0
+            AND quantity::NUMERIC = TRUNC(quantity::NUMERIC)
 
             -- Валидация price
             AND price ~ '^\d+(\.\d+)?$'
@@ -59,6 +64,9 @@ BEGIN
 
             -- Валидация статуса и категории
             AND product_category IN ('Электроника', 'Одежда', 'Книги', 'Бытовая техника', 'Спорт')
+
+            -- 🔹 НОВОЕ: фильтрация по переданному периоду
+            AND order_date::DATE BETWEEN start_dt AND end_dt
         ORDER BY SUBSTRING(order_id FROM 4)::BIGINT, ctid
     )
     SELECT
@@ -74,7 +82,8 @@ BEGIN
         region
     FROM cleaned;
 
-    RAISE NOTICE 'Загружено % строк в t_sql_source_structured', 
-        (SELECT COUNT(*) FROM s_sql_dds.t_sql_source_structured);
+    RAISE NOTICE 'Загружено % строк в t_sql_source_structured за период % - %', 
+        (SELECT COUNT(*) FROM s_sql_dds.t_sql_source_structured WHERE order_date BETWEEN start_dt AND end_dt),
+        start_dt, end_dt;
 END;
 $$ LANGUAGE plpgsql;
